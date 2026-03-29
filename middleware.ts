@@ -8,6 +8,7 @@ export async function middleware(request: NextRequest) {
   if (
     pathname.startsWith('/chat') ||
     pathname.startsWith('/api/chat') ||
+    pathname.startsWith('/api/sms') ||
     pathname.startsWith('/widget.js') ||
     pathname === '/login'
   ) {

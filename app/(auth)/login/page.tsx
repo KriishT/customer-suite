@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 
@@ -11,6 +11,43 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const router = useRouter()
   const supabase = createClient()
+
+  // Handle invite links
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const hash = window.location.hash
+    if (!hash.includes('access_token')) return
+
+    const params = new URLSearchParams(hash.substring(1))
+    const access_token = params.get('access_token')
+    const refresh_token = params.get('refresh_token')
+    const type = params.get('type')
+    if (!access_token || !refresh_token || type !== 'invite') return
+
+    supabase.auth.setSession({ access_token, refresh_token }).then(async ({ data: { session } }) => {
+      if (!session?.user) return
+      const user = session.user
+
+      if (user.user_metadata?.workspace_id) {
+        await fetch('/api/auth/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: user.id,
+            email: user.email,
+            workspaceId: user.user_metadata.workspace_id,
+            role: user.user_metadata.role || 'agent',
+            fullName: user.user_metadata.full_name || user.email,
+          }),
+        })
+      }
+
+      // Flag so inbox shows the set-password modal
+      sessionStorage.setItem('needs_password_setup', '1')
+      router.push('/inbox')
+      router.refresh()
+    })
+  }, [])
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault()

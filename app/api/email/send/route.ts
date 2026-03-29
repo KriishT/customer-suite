@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { NextResponse } from 'next/server'
 import { Resend } from 'resend'
+import { logApiCall } from '@/lib/webhook-logger'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
@@ -22,6 +23,13 @@ export async function POST(request: Request) {
 
     if (sendError) {
       console.error('❌ Resend error:', sendError)
+      await logApiCall({
+        workspace_id: workspaceId,
+        service: 'resend',
+        event: 'email_sent',
+        status: 'failed',
+        metadata: { to, subject, error: sendError.message },
+      })
       return NextResponse.json({ error: sendError.message }, { status: 500 })
     }
 

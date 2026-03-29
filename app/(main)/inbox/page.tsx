@@ -25,6 +25,7 @@ interface Conversation {
   created_at: string
   contact: Contact | null
   last_message?: string
+  assigned_to: string | null
 }
 
 interface Message {
@@ -32,6 +33,12 @@ interface Message {
   content: string
   sender_type: 'customer' | 'agent' | 'ai' | 'system'
   created_at: string
+}
+
+interface TeamMember {
+  id: string
+  full_name: string | null
+  email: string
 }
 
 const channelIcon: Record<string, React.ReactNode> = {
@@ -73,9 +80,38 @@ export default function InboxPage() {
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
+  const [suggesting, setSuggesting] = useState(false)
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([])
+  const [assignLoading, setAssignLoading] = useState(false)
+  const [showPasswordModal, setShowPasswordModal] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const [passwordLoading, setPasswordLoading] = useState(false)
+  const [passwordDone, setPasswordDone] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const supabase = createClient()
+
+  useEffect(() => {
+    if (sessionStorage.getItem('needs_password_setup') === '1') {
+      setShowPasswordModal(true)
+    }
+  }, [])
+
+  async function handleSetPassword(e: React.FormEvent) {
+    e.preventDefault()
+    setPasswordError('')
+    if (newPassword.length < 8) { setPasswordError('Minimum 8 characters'); return }
+    if (newPassword !== confirmPassword) { setPasswordError('Passwords do not match'); return }
+    setPasswordLoading(true)
+    const { error } = await supabase.auth.updateUser({ password: newPassword })
+    if (error) { setPasswordError(error.message); setPasswordLoading(false); return }
+    sessionStorage.removeItem('needs_password_setup')
+    setPasswordDone(true)
+    setTimeout(() => setShowPasswordModal(false), 1500)
+    setPasswordLoading(false)
+  }
 
   // Auto scroll to bottom
   useEffect(() => {
@@ -96,6 +132,11 @@ export default function InboxPage() {
 
       if (data?.workspace_id) {
         setWorkspaceId(data.workspace_id)
+
+        // Fetch team members for assignment dropdown
+        const res = await fetch(`/api/team/members?workspaceId=${data.workspace_id}`)
+        const json = await res.json()
+        if (json.members) setTeamMembers(json.members)
       }
     }
     getWorkspace()
@@ -121,6 +162,7 @@ export default function InboxPage() {
       .from('conversations')
       .select(`
         *,
+        assigned_to,
         contact:contacts(*)
       `)
       .eq('workspace_id', workspaceId)
@@ -210,15 +252,29 @@ export default function InboxPage() {
     return () => supabase.removeChannel(channel)
   }
 
-  async function handleReply(e: React.FormEvent) {
-    e.preventDefault()
-    if (!reply.trim() || !selected || !workspaceId) return
+  async function handleReply(e?: React.SyntheticEvent) {
+  e?.preventDefault()
+  if (!reply.trim() || !selected || !workspaceId) return
 
-    setSending(true)
-    const content = reply.trim()
-    setReply('')
+  setSending(true)
+  const content = reply.trim()
+  setReply('')
 
-    try {
+  try {
+    if (selected.channel === 'sms') {
+      // Send via Twilio SMS
+      await fetch('/api/sms/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: selected.contact?.phone,
+          body: content,
+          workspaceId,
+          conversationId: selected.id,
+        }),
+      })
+    } else {
+      // Send via chat
       await fetch('/api/chat/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -229,10 +285,29 @@ export default function InboxPage() {
           senderType: 'agent',
         }),
       })
+    }
+  } catch (err) {
+    console.error(err)
+  } finally {
+    setSending(false)
+  }
+}
+
+  async function handleAiSuggest() {
+    if (!selected || !workspaceId) return
+    setSuggesting(true)
+    try {
+      const res = await fetch('/api/ai/suggest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: selected.id, workspaceId }),
+      })
+      const data = await res.json()
+      if (data.suggestion) setReply(data.suggestion)
     } catch (err) {
-      console.error(err)
+      console.error('AI suggest error:', err)
     } finally {
-      setSending(false)
+      setSuggesting(false)
     }
   }
 
@@ -247,6 +322,22 @@ export default function InboxPage() {
     setConversations(prev =>
       prev.map(c => c.id === selected.id ? { ...c, status } : c)
     )
+  }
+
+  async function handleAssign(userId: string | null) {
+    if (!selected) return
+    setAssignLoading(true)
+    await supabase
+      .from('conversations')
+      .update({ assigned_to: userId })
+      .eq('id', selected.id)
+
+    const updated = { ...selected, assigned_to: userId }
+    setSelected(updated)
+    setConversations(prev =>
+      prev.map(c => c.id === selected.id ? { ...c, assigned_to: userId } : c)
+    )
+    setAssignLoading(false)
   }
 
   const filtered = conversations.filter((c) => {
@@ -267,6 +358,12 @@ export default function InboxPage() {
     if (mins < 60) return `${mins}m ago`
     if (hours < 24) return `${hours}h ago`
     return `${days}d ago`
+  }
+
+  const getAssigneeName = (userId: string | null) => {
+    if (!userId) return 'Unassigned'
+    const member = teamMembers.find(m => m.id === userId)
+    return member ? (member.full_name || member.email) : 'Unassigned'
   }
 
   return (
@@ -455,9 +552,13 @@ export default function InboxPage() {
                 }}
               />
               <div className="flex items-center justify-between px-3 py-2 bg-gray-50 border-t border-gray-100">
-                <button className="flex items-center gap-1.5 text-xs text-indigo-600 font-semibold hover:text-indigo-700 transition-colors px-2 py-1 rounded-lg hover:bg-indigo-50">
-                  <Sparkles size={12} />
-                  AI Suggest
+                <button
+                  onClick={handleAiSuggest}
+                  disabled={suggesting || !selected}
+                  className="flex items-center gap-1.5 text-xs text-indigo-600 font-semibold hover:text-indigo-700 transition-colors px-2 py-1 rounded-lg hover:bg-indigo-50 disabled:opacity-50"
+                >
+                  <Sparkles size={12} className={suggesting ? 'animate-pulse' : ''} />
+                  {suggesting ? 'Thinking...' : 'AI Suggest'}
                 </button>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-gray-400">{reply.length} chars</span>
@@ -519,6 +620,27 @@ export default function InboxPage() {
                     {statusConfig[selected.status]?.label}
                   </span>
                 </div>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs text-gray-500 shrink-0 mt-1">Assigned To</span>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className="text-xs text-gray-700 font-medium text-right">
+                      {getAssigneeName(selected.assigned_to)}
+                    </span>
+                    <select
+                      value={selected.assigned_to ?? ''}
+                      onChange={(e) => handleAssign(e.target.value || null)}
+                      disabled={assignLoading}
+                      className="text-xs border border-gray-200 rounded-lg px-1.5 py-1 bg-white focus:outline-none focus:border-indigo-300 disabled:opacity-50 max-w-[110px]"
+                    >
+                      <option value="">Unassigned</option>
+                      {teamMembers.map(member => (
+                        <option key={member.id} value={member.id}>
+                          {member.full_name || member.email}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -552,6 +674,60 @@ export default function InboxPage() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Password setup modal for invited users */}
+      {showPasswordModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-2xl shadow-xl p-8 w-full max-w-md mx-4">
+            {passwordDone ? (
+              <div className="text-center py-4">
+                <div className="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center mx-auto mb-3">
+                  <span className="text-green-600 text-xl">✓</span>
+                </div>
+                <p className="font-semibold text-gray-900">Password set!</p>
+                <p className="text-sm text-gray-500 mt-1">You're all set. Use it to log in next time.</p>
+              </div>
+            ) : (
+              <>
+                <div className="mb-6">
+                  <h2 className="text-lg font-bold text-gray-900">Set your password</h2>
+                  <p className="text-sm text-gray-500 mt-1">Choose a password to log in next time</p>
+                </div>
+                <form onSubmit={handleSetPassword} className="space-y-4">
+                  <div>
+                    <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide block mb-1.5">Password</label>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Minimum 8 characters"
+                      className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-indigo-300 placeholder-gray-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide block mb-1.5">Confirm Password</label>
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
+                      className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-indigo-300 placeholder-gray-400"
+                    />
+                  </div>
+                  {passwordError && <p className="text-xs text-red-500">{passwordError}</p>}
+                  <button
+                    type="submit"
+                    disabled={passwordLoading}
+                    className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl transition-colors"
+                  >
+                    {passwordLoading ? 'Saving...' : 'Set Password & Continue'}
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         </div>
       )}
