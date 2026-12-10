@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sample shop page</title>
+  <style>body{font-family:system-ui,sans-serif;max-width:640px;margin:64px auto;padding:0 20px;color:#141a1f}</style>
+</head>
+<body>
+  <h1>A sample shop page</h1>
+  <p>This stands in for your own website. The chat button in the corner comes from one script tag.</p>
+  <script>
+    var s = document.createElement('script')
+    s.src = '/widget.js'
+    s.setAttribute('data-workspace', new URLSearchParams(location.search).get('workspace') || 'harbor-pine')
+    document.body.appendChild(s)
+  </script>
+</body>
+</html>

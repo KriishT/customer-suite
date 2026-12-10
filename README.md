@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Tideline
 
-## Getting Started
+A support workspace that puts chat, email, SMS and calls in one queue, ordered by how much time is left to reply.
 
-First, run the development server:
+Design file: https://www.figma.com/design/MdRomHQOudUPyiafNwjY4Z
+
+![Overview](docs/overview.png)
+![Inbox](docs/inbox.png)
+
+## Run it
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000 and choose **Explore as admin**. With no keys set it runs in **demo mode**: made-up data held in memory, nothing sent to anyone, reset on restart.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Check everything end to end (with the server running and freshly started):
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run smoke
+```
 
-## Learn More
+## What is in it
 
-To learn more about Next.js, take a look at the following resources:
+| Area | What works |
+|---|---|
+| Overview | Who is waiting and for how long, volume by hour, channels, tags, team load |
+| Inbox | Search and filters, assign, tag, status, internal notes, suggested replies, retry failed sends |
+| Contacts | Add, search, filter by tag, merge duplicates, CSV export |
+| Broadcasts | Tag audience, recipient preview, confirmation, batched sending, opens, unsubscribe, retry |
+| Assistant | Answers from your policies, hand-off rules, test box |
+| Chat widget | One script tag, replies in the inbox, email capture |
+| Analytics, billing | Computed from conversations and the usage log |
+| Team, settings | Invites, admin and member roles, several workspaces, reply targets, phone number |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## The design idea
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Most inboxes sort by newest. The useful question is who is about to be let down. Every waiting conversation carries a **tide line**: time waited against that channel's reply target, teal, then amber at 60%, then red once overdue. Colour is kept for urgency and action only.
 
-## Deploy on Vercel
+## Connecting real services
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Copy `.env.example` to `.env.local`. Demo mode turns off once Supabase is configured.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. **Database and sign-in:** create a Supabase project, run `supabase/schema.sql`, then follow `supabase/first-admin.sql`. Add `<app url>/auth/callback` and `<app url>/set-password` to the allowed redirect URLs.
+2. **Email:** set `RESEND_API_KEY` and a verified `EMAIL_FROM`. For inbound mail, post `{ from, to, subject, text, messageId }` to `/api/webhooks/email` with the header `x-webhook-secret`.
+3. **SMS and voice:** set the Twilio variables. Webhooks: `/api/webhooks/sms`, `/api/webhooks/voice`, `/api/webhooks/voice/status`. They need a public `NEXT_PUBLIC_APP_URL`.
+4. **AI:** set `ANTHROPIC_API_KEY`. Without it, replies quote the closest policy line.
+
+## Not done
+
+- The live Supabase, Resend and Twilio paths have **not** been run against real accounts. Only demo mode is tested.
+- No deployment, CI or domain setup.
+- Billing estimates cost from usage at illustrative rates. It does not take payments.
+- Broadcasts send inside the request, which suits small lists. A large list needs a job queue.
+- Rate limiting is per server process.
+
+Built with Next.js, React, TypeScript, Tailwind and Supabase.
