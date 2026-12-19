@@ -1,41 +1,17 @@
-import { createAdminClient } from '@/lib/supabase/admin'
-import { NextResponse } from 'next/server'
+import { z } from 'zod'
+import { authed, body } from '@/lib/http'
+import { db } from '@/lib/store'
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url)
-  const workspaceId = searchParams.get('workspaceId')
-  if (!workspaceId) return NextResponse.json({ error: 'Missing workspaceId' }, { status: 400 })
+const minutes = z.number().int().min(1, 'Reply targets must be at least 1 minute').max(10080)
 
-  const supabase = createAdminClient()
-  const { data, error } = await supabase
-    .from('workspaces')
-    .select('id, name, slug, logo_url, primary_color')
-    .eq('id', workspaceId)
-    .single()
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ workspace: data })
-}
-
-export async function POST(request: Request) {
-  try {
-    const { workspaceId, name, primary_color, logo_url } = await request.json()
-    if (!workspaceId) return NextResponse.json({ error: 'Missing workspaceId' }, { status: 400 })
-
-    const supabase = createAdminClient()
-    const updates: Record<string, string> = {}
-    if (name) updates.name = name
-    if (primary_color) updates.primary_color = primary_color
-    if (logo_url !== undefined) updates.logo_url = logo_url
-
-    const { error } = await supabase
-      .from('workspaces')
-      .update(updates)
-      .eq('id', workspaceId)
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    return NextResponse.json({ success: true })
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 })
-  }
-}
+export const PUT = authed(async ({ req, session }) => {
+  const input = await body(req, z.object({
+    name: z.string().trim().min(1, 'Enter a workspace name').max(80),
+    support_email: z.email('Enter a valid support email'),
+    timezone: z.string().refine((tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true } catch { return false } }, 'Unknown time zone'),
+    greeting: z.string().trim().min(1).max(200),
+    monthly_budget: z.number().min(0).max(1000000),
+    reply_targets: z.object({ chat: minutes, email: minutes, sms: minutes, voice: minutes }),
+  }))
+  await db().update('workspaces', { id: session.workspace.id }, input)
+}, 'admin')
